@@ -1,0 +1,25 @@
+[CRASH] Error: Please specify the `projectName` option.
+    at #prepareOptions (file:///D:/Projects/ResumeModifier/node_modules/conf/dist/source/index.js:566:23)
+    at new Conf (file:///D:/Projects/ResumeModifier/node_modules/conf/dist/source/index.js:51:45)
+    at new ElectronStore (file:///D:/Projects/ResumeModifier/node_modules/electron-store/index.js:69:3)
+    at Object.<anonymous> (D:\Projects\ResumeModifier\electron\dist\main.js:46:15)
+    at Module._compile (node:internal/modules/cjs/loader:1761:14)
+    at Object..js (node:internal/modules/cjs/loader:1893:10)
+    at Module.load (node:internal/modules/cjs/loader:1481:32)
+    at Module._load (node:internal/modules/cjs/loader:1300:12)
+    at TracingChannel.traceSync (node:diagnostics_channel:328:14)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:245:24)
+[Console] Executing inline script violates the following Content Security Policy directive 'script-src 'self' 'unsafe-eval''. Either the 'unsafe-inline' keyword, a hash ('sha256-Z2/iFzh9VMlVkEOar1f/oSHWwQk3ve1qk/C2WdsC4Xk='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.
+[Console] Loading the stylesheet 'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap' violates the following Content Security Policy directive: "style-src 'self' 'unsafe-inline'". Note that 'style-src-elem' was not explicitly set, so 'style-src' is used as a fallback. The action has been blocked.
+[Console] [vite] connecting...
+[Console] [vite] connected.
+[Console] %cDownload the React DevTools for a better development experience: https://reactjs.org/link/react-devtools font-weight:bold
+[Console] Uncaught Error: @vitejs/plugin-react can't detect preamble. Something is wrong.
+[Console] %cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security
+  Policy set or a policy with "unsafe-eval" enabled. This exposes users of
+  this app to unnecessary security risks.
+
+For more information and help, consult
+https://electronjs.org/docs/tutorial/security.
+This warning will not show up
+once the app is packaged.

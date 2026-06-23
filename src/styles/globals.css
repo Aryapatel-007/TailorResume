@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-black: #111111;
+  --brand-white: #ffffff;
+  --brand-gray: #f5f5f5;
+  --brand-lightgray: #e5e5e5;
+  --brand-midgray: #888888;
+  --brand-darkgray: #333333;
+}
+
+@layer base {
+  body {
+    background-color: var(--brand-white);
+    color: var(--brand-black);
+    font-weight: 300;
+    letter-spacing: 0.02em;
+    line-height: 1.6;
+    font-family: 'Inter', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3 {
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-black text-white px-8 py-3 text-xs uppercase tracking-widest
+           transition-colors duration-200 hover:bg-gray-800
+           disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed
+           border border-black cursor-pointer select-none flex items-center justify-center gap-2;
+    border-radius: 0;
+  }
+
+  .btn-secondary {
+    @apply bg-transparent text-black px-8 py-3 text-xs uppercase tracking-widest
+           transition-colors duration-200 hover:bg-gray-100
+           border border-black cursor-pointer select-none flex items-center justify-center gap-2;
+    border-radius: 0;
+  }
+
+  .btn-ghost {
+    @apply bg-transparent text-gray-600 px-3 py-2 text-xs uppercase tracking-wider
+           transition-colors duration-200 hover:text-black hover:bg-gray-100
+           cursor-pointer select-none;
+    border-radius: 0;
+  }
+
+  .input-field {
+    @apply w-full border border-gray-300 bg-transparent px-4 py-3 text-sm
+           focus:border-black focus:outline-none transition-colors
+           font-light resize-none;
+    border-radius: 0;
+    font-family: inherit;
+  }
+
+  .output-field {
+    @apply w-full border border-gray-200 bg-gray-50 px-4 py-4 text-sm
+           font-mono leading-relaxed;
+    border-radius: 0;
+    resize: none;
+    cursor: default;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+}
