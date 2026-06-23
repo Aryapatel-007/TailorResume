@@ -10,17 +10,32 @@ Resume Tailor is a powerful, locally-run AI desktop application designed to dete
 - **Role Pivoting:** Effortlessly pivot a backend-heavy resume to a frontend role (or vice versa) by surgically excluding mismatched technologies.
 - **Clean UI:** Built with Electron, React, and Tailwind CSS for a seamless desktop experience.
 
-## Prerequisites
+## Ollama Setup & Model Guide
 
-Before running this app, ensure you have the following installed:
+This application relies entirely on **Ollama** and the **Llama 3.1** model to perform its intelligent resume processing locally. You must install Ollama and download the model before running the app.
 
-1. [Node.js](https://nodejs.org/) (v16 or higher)
-2. [Ollama](https://ollama.ai/)
-3. Ensure the `llama3.1` model is downloaded in Ollama:
-   ```bash
-   ollama pull llama3.1
-   ```
-4. Keep the Ollama server running in the background.
+### 1. Install Ollama
+Download and install the Ollama application for your operating system:
+- **Windows / macOS / Linux**: [Download Ollama here](https://ollama.com/download)
+
+### 2. Download the Model
+Once Ollama is installed, open your terminal (Command Prompt, PowerShell, or Terminal) and run the following command to download the required `llama3.1` model (approx. 4.7 GB):
+```bash
+ollama pull llama3.1
+```
+*Note: Depending on your internet speed, this download may take a few minutes. The app strictly requires this specific model version to function correctly.*
+
+### 3. Start the Local Server
+For the app to communicate with the AI, the Ollama background server must be running. 
+- **Windows/macOS**: Ollama usually runs silently in your system tray/menu bar once you open the application.
+- **Linux**: You may need to run `ollama serve` in a dedicated terminal window.
+
+To verify that it's running, open your browser and navigate to `http://localhost:11434`. You should see the message: `Ollama is running`.
+
+## Prerequisites summary
+- Node.js (v16 or higher)
+- Ollama installed and running
+- `llama3.1` model downloaded
 
 ## Installation
 
