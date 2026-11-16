@@ -10,22 +10,29 @@ export interface ResumeSession {
   detectedHeadings: string[];
 }
 
-export interface PipelineState {
-  masterResume: string;
-  jobRequirements: string;
-  detectedHeadings: string[];
-  parsedRequirements: ParsedRequirements;
-  sectionOutputs: Record<string, string>;
-  finalResume: string;
-  error: string | null;
+export interface OllamaSettings {
+  baseUrl: string;
+  model: string;
 }
 
-export interface ParsedRequirements {
-  requiredSkills: string[];
-  preferredSkills: string[];
-  requiredExperience: string[];
-  roleDescription: string;
-  industryContext: string;
+export interface OllamaStatus {
+  running: boolean;
+  modelInstalled: boolean;
+  models: string[];
+}
+
+export interface PipelineProgress {
+  step: number;
+  totalSteps: number;
+  label: string;
+  detail?: string;
+}
+
+export interface GenerationResult {
+  finalResume: string;
+  detectedHeadings: string[];
+  warnings: string[];
+  error: string | null;
 }
 
 export interface SidebarItem {

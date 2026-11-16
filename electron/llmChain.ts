@@ -1,4 +1,13 @@
 import { StateGraph, END } from '@langchain/langgraph';
+import type { RunnableConfig } from '@langchain/core/runnables';
+import { OllamaConfig, OllamaError, DEFAULT_OLLAMA_CONFIG, completeJson, completeText } from './ollama';
+import {
+  extractSectionContent,
+  removeExcludedBullets,
+  sanitizeOutput,
+  stripCodeFences,
+  stripPreamble,
+} from './postprocess';
 
 // Data Models
 export interface ParsedRequirements {
@@ -17,61 +26,42 @@ export interface PipelineState {
   parsedRequirements: ParsedRequirements;
   sectionOutputs: Record<string, string>;
   finalResume: string;
+  warnings: string[];
   error: string | null;
 }
 
-async function callOllama(systemPrompt: string, userMessage: string, temperature = 0.2): Promise<string> {
-  const response = await fetch('http://localhost:11434/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ollama'
-    },
-    body: JSON.stringify({
-      model: 'llama3.1',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage }
-      ],
-      temperature,
-      response_format: { type: 'json_object' }
-    })
-  });
-
-  if (!response.ok) {
-    throw new Error(`Ollama request failed: ${response.status}. Is Ollama running with llama3.1?`);
-  }
-
-  const data = await response.json();
-  return data.choices[0].message.content;
+/** Progress events surfaced to the UI while the graph runs. */
+export interface PipelineProgress {
+  step: number;
+  totalSteps: number;
+  label: string;
+  detail?: string;
 }
 
-async function callOllamaText(systemPrompt: string, userMessage: string, temperature = 0.2): Promise<string> {
-  const response = await fetch('http://localhost:11434/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ollama'
-    },
-    body: JSON.stringify({
-      model: 'llama3.1',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage }
-      ],
-      temperature
-    })
-  });
+export const TOTAL_STEPS = 5;
 
-  if (!response.ok) {
-    throw new Error(`Ollama request failed: ${response.status}. Is Ollama running with llama3.1?`);
-  }
-
-  const data = await response.json();
-  return data.choices[0].message.content;
+interface RunContext {
+  ollama: OllamaConfig;
+  onProgress: (progress: PipelineProgress) => void;
 }
 
-const node1ExtractHeadings = async (state: PipelineState) => {
+function ctx(config?: RunnableConfig): RunContext {
+  const c = (config?.configurable ?? {}) as Partial<RunContext>;
+  return {
+    ollama: c.ollama ?? DEFAULT_OLLAMA_CONFIG,
+    onProgress: c.onProgress ?? (() => undefined),
+  };
+}
+
+/** Connection problems must reach the user verbatim, not as a generic parse error. */
+function describe(error: unknown, fallback: string): string {
+  return error instanceof OllamaError ? error.message : fallback;
+}
+
+const node1ExtractHeadings = async (state: PipelineState, config?: RunnableConfig) => {
+  const { ollama, onProgress } = ctx(config);
+  onProgress({ step: 1, totalSteps: TOTAL_STEPS, label: 'Detecting resume sections' });
+
   const systemPrompt = `You are a document structure analyzer. Your ONLY job is to identify and extract section headings from a resume document.
 
 RULES (follow all strictly):
@@ -91,19 +81,29 @@ EXAMPLE OUTPUT FORMAT (do not copy these values, extract real ones from the resu
   const userMessage = `Extract all section headings from this resume:\n\n${state.masterResume}`;
   
   try {
-    const output = await callOllama(systemPrompt, userMessage, 0.1);
+    const output = await completeJson(ollama, systemPrompt, userMessage, 0.1);
     const parsed = JSON.parse(output);
-    if (!parsed.headings || parsed.headings.length === 0) {
+    // Keep only headings that really occur as a line in the resume; models
+    // occasionally "normalise" a heading, which would break section slicing.
+    const headings: string[] = Array.isArray(parsed.headings)
+      ? parsed.headings
+          .map((h: unknown) => String(h).trim())
+          .filter((h: string, i: number, all: string[]) => h && all.indexOf(h) === i)
+          .filter((h: string) => state.masterResume.includes(h))
+      : [];
+    if (headings.length === 0) {
       return { ...state, error: "Could not detect resume sections. Please ensure your resume has clear section headings." };
     }
-    return { ...state, detectedHeadings: parsed.headings };
-  } catch (error: any) {
-    return { ...state, error: "Could not detect resume sections. Please ensure your resume has clear section headings." };
+    return { ...state, detectedHeadings: headings };
+  } catch (error: unknown) {
+    return { ...state, error: describe(error, "Could not detect resume sections. Please ensure your resume has clear section headings.") };
   }
 };
 
-const node2ParseRequirements = async (state: PipelineState) => {
+const node2ParseRequirements = async (state: PipelineState, config?: RunnableConfig) => {
   if (state.error) return state;
+  const { ollama, onProgress } = ctx(config);
+  onProgress({ step: 2, totalSteps: TOTAL_STEPS, label: 'Reading the job requirements' });
 
   const systemPrompt = `You are a job requirements analyst. Your ONLY job is to read a job posting or requirements document and extract what the company needs.
 
@@ -129,45 +129,36 @@ OUTPUT FORMAT:
   const userMessage = `Analyze these job requirements and extract structured information:\n\n${state.jobRequirements}`;
 
   try {
-    const output = await callOllama(systemPrompt, userMessage, 0.1);
+    const output = await completeJson(ollama, systemPrompt, userMessage, 0.1);
     const parsed = JSON.parse(output);
-    return { ...state, parsedRequirements: parsed };
-  } catch (error: any) {
-    return { ...state, error: "Could not parse job requirements. Please check your requirements text." };
+    const list = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : []);
+    const parsedRequirements: ParsedRequirements = {
+      requiredSkills: list(parsed.requiredSkills),
+      preferredSkills: list(parsed.preferredSkills),
+      explicitExclusions: list(parsed.explicitExclusions),
+      requiredExperience: list(parsed.requiredExperience),
+      roleDescription: String(parsed.roleDescription ?? ''),
+      industryContext: String(parsed.industryContext ?? ''),
+    };
+    return { ...state, parsedRequirements };
+  } catch (error: unknown) {
+    return { ...state, error: describe(error, "Could not parse job requirements. Please check your requirements text.") };
   }
 };
 
-function extractSectionContent(masterResume: string, heading: string, allHeadings: string[]): string {
-  const currentIndex = allHeadings.indexOf(heading);
-  if (currentIndex === -1) return '';
-
-  const nextHeading = currentIndex < allHeadings.length - 1 ? allHeadings[currentIndex + 1] : null;
-
-  const escapeRegExp = (string: string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  const startRegex = new RegExp(`^\\s*${escapeRegExp(heading)}\\s*$`, 'im');
-  const startMatch = masterResume.match(startRegex);
-  if (!startMatch) return '';
-
-  const startIndex = startMatch.index! + startMatch[0].length;
-  
-  if (nextHeading) {
-    const endRegex = new RegExp(`^\\s*${escapeRegExp(nextHeading)}\\s*$`, 'im');
-    const endMatchMatch = masterResume.substring(startIndex).match(endRegex);
-    if (endMatchMatch) {
-      return masterResume.substring(startIndex, startIndex + endMatchMatch.index!).trim();
-    }
-  }
-  
-  return masterResume.substring(startIndex).trim();
-}
-
-const node3TailorSections = async (state: PipelineState) => {
+const node3TailorSections = async (state: PipelineState, config?: RunnableConfig) => {
   if (state.error) return state;
+  const { ollama, onProgress } = ctx(config);
 
   const sectionOutputs: Record<string, string> = {};
 
-  for (const currentHeading of state.detectedHeadings) {
+  for (const [index, currentHeading] of state.detectedHeadings.entries()) {
+    onProgress({
+      step: 3,
+      totalSteps: TOTAL_STEPS,
+      label: 'Tailoring sections',
+      detail: `${currentHeading} (${index + 1}/${state.detectedHeadings.length})`,
+    });
     const extractedSectionContent = extractSectionContent(state.masterResume, currentHeading, state.detectedHeadings);
     
     if (!extractedSectionContent) {
@@ -229,30 +220,16 @@ ${extractedSectionContent}
 Produce the tailored version of this section for the job described above. Output only the heading and its content — no explanation, no JSON, no preamble.`;
 
     try {
-      let output = await callOllamaText(systemPrompt, userMessage, 0.2);
-      
-      // Apply programmatic explicit exclusions immediately after LLM tailoring
-      if (state.parsedRequirements?.explicitExclusions && state.parsedRequirements.explicitExclusions.length > 0) {
-        const exclusions = state.parsedRequirements.explicitExclusions;
-        for (const exclusion of exclusions) {
-          if (exclusion.length < 3) continue;
-          const escapedEx = exclusion.replace(/[.*+?^$\\{}()|[\\]\\\\]/g, '\\\\$&');
-          const regex = new RegExp(`^.*\\b${escapedEx}\\b.*$`, 'igm');
-          const match = output.match(regex);
-          if (match) {
-            for (const m of match) {
-              if (m.trim().startsWith('•') || m.trim().startsWith('-') || m.trim().startsWith('*')) {
-                output = output.replace(m, '');
-              }
-            }
-          }
-        }
-        output = output.replace(/\\n{3,}/g, '\\n\\n');
-      }
-
-      sectionOutputs[currentHeading] = output.replace(/^```[a-z]*\n/i, '').replace(/\n```$/, '').trim();
-    } catch (e) {
-      console.error('Error generating section:', currentHeading, e);
+      const output = await completeText(ollama, systemPrompt, userMessage, 0.2);
+      // Exclusions are enforced in code as well as in the prompt: a model
+      // that "forgets" an exclusion must not be able to leak it into the output.
+      sectionOutputs[currentHeading] = removeExcludedBullets(
+        stripCodeFences(output),
+        state.parsedRequirements?.explicitExclusions,
+      );
+    } catch (error: unknown) {
+      if (error instanceof OllamaError) return { ...state, error: error.message };
+      console.error('Error generating section:', currentHeading, error);
       sectionOutputs[currentHeading] = `${currentHeading}\n${extractedSectionContent}`;
     }
   }
@@ -260,8 +237,10 @@ Produce the tailored version of this section for the job described above. Output
   return { ...state, sectionOutputs };
 };
 
-const node4AssembleOutput = async (state: PipelineState) => {
+const node4AssembleOutput = async (state: PipelineState, config?: RunnableConfig) => {
   if (state.error) return state;
+  const { ollama, onProgress } = ctx(config);
+  onProgress({ step: 4, totalSteps: TOTAL_STEPS, label: 'Assembling the resume' });
 
   const systemPrompt = `You are a resume formatter. You receive a series of resume sections that have already been individually tailored. Your ONLY job is to assemble them into a single clean final resume.
 
@@ -287,10 +266,10 @@ ${assembledInput}
 Output only the assembled resume text.`;
 
   try {
-    const output = await callOllamaText(systemPrompt, userMessage, 0.1);
-    const cleanOutput = output.replace(/^```[a-z]*\n/i, '').replace(/\n```$/, '').trim();
-    return { ...state, finalResume: cleanOutput };
-  } catch (error: any) {
+    const output = await completeText(ollama, systemPrompt, userMessage, 0.1);
+    return { ...state, finalResume: stripCodeFences(output) };
+  } catch (error: unknown) {
+    if (error instanceof OllamaError) return { ...state, error: error.message };
     const fallback = state.detectedHeadings
       .map(h => state.sectionOutputs[h] || `${h}\n[Section unavailable]`)
       .join('\n\n');
@@ -298,213 +277,11 @@ Output only the assembled resume text.`;
   }
 };
 
-function stripPreamble(text: string): string {
-  const lines = text.split('\n');
-  const firstHeadingIndex = lines.findIndex(line => 
-    /^[A-Z\s&/]{3,}$/.test(line.trim()) && line.trim().length > 0
-  );
-  return firstHeadingIndex > 0 
-    ? lines.slice(firstHeadingIndex).join('\n') 
-    : text;
-}
-
-function removeMetaCommentary(text: string): string {
-  return text
-    .split('\n')
-    .filter(line => {
-      const l = line.trim().toLowerCase();
-      return !l.startsWith('note:') &&
-             !l.startsWith('i removed') &&
-             !l.startsWith('i kept') &&
-             !l.startsWith('this was') &&
-             !l.startsWith('not included') &&
-             !l.includes('as it is not') &&
-             !l.includes('because it');
-    })
-    .join('\n');
-}
-
-function fixJobSpacing(text: string): string {
-  const lines = text.split('\n');
-  const result: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^[A-Z].*\s[—–-]\s.*\([^)]+\)\s*$/.test(line) && i > 0 && result[result.length - 1].trim() !== '') {
-      result.push('');
-    }
-    result.push(line);
-  }
-  return result.join('\n');
-}
-
-function verifyMetricsPreserved(node4Output: string, node5Output: string): string[] {
-  const numberPattern = /\d+[K+%]?|\d+\+/g;
-  const inputNumbers: string[] = node4Output.match(numberPattern) || [];
-  const outputNumbers: string[] = node5Output.match(numberPattern) || [];
-  return inputNumbers.filter(n => !outputNumbers.includes(n));
-}
-
-function fixNotApplicablePlacement(text: string): string {
-  const lines = text.split('\n');
-  const result: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const isNotApplicable = line.trim() === '[Not applicable for this role]';
-    if (isNotApplicable) {
-      const prevLine = result.filter(l => l.trim()).slice(-1)[0] || '';
-      const isProjectTitle = /^[A-Z][^\n]+\([^)]+\)$/.test(prevLine.trim());
-      if (!isProjectTitle) continue;
-    }
-    result.push(line);
-  }
-  return result.join('\n');
-}
-
-function guardSmallSections(masterResume: string, detectedHeadings: string[], node5: string, explicitExclusions?: string[]): string {
-  let final = node5;
-  const sectionsToGuard = ['CERT', 'LANG'];
-  
-  for (const keyword of sectionsToGuard) {
-    const key = detectedHeadings.find(k => k.toUpperCase().includes(keyword));
-    if (key) {
-      const originalSectionContent = extractSectionContent(masterResume, key, detectedHeadings);
-      const originalLines = originalSectionContent.split('\n').map(l => l.trim()).filter(l => l.length > 0 && l !== key);
-      let missingItems: string[] = [];
-      for (const line of originalLines) {
-        const cleanLine = line.replace(/^[^a-zA-Z0-9]+/, '').replace(/\r/g, '').trim();
-        
-        let isExcluded = false;
-        if (explicitExclusions) {
-          for (const ex of explicitExclusions) {
-            if (ex.length >= 3 && new RegExp(`\\b${ex.replace(/[.*+?^$\\{}()|[\\]\\\\]/g, '\\\\$&')}\\b`, 'i').test(cleanLine)) {
-              isExcluded = true;
-              break;
-            }
-          }
-        }
-
-        if (!isExcluded && cleanLine.length > 3 && !final.includes(cleanLine)) {
-          missingItems.push(cleanLine);
-        }
-      }
-      
-      if (missingItems.length > 0) {
-        console.warn(`Re-injecting missing items in ${key}: `, missingItems);
-        const lines = final.split('\n');
-        const sectionIdx = lines.findIndex(l => l.trim().toUpperCase() === key.toUpperCase());
-        if (sectionIdx !== -1) {
-          const injected = missingItems.map(c => `• ${c}`);
-          lines.splice(sectionIdx + 1, 0, ...injected);
-          final = lines.join('\n');
-        } else {
-          final += `\n\n${key}\n` + missingItems.map(c => `• ${c}`).join('\n');
-        }
-      }
-    }
-  }
-  return final;
-}
-
-function normalizeBullets(text: string): string {
-  return text.split('\n').map(line => {
-    return line.replace(/^(\s*)[-*]\s/, '$1• ');
-  }).join('\n');
-}
-
-function restoreSummary(node4: string, node5: string): string {
-  const getSummary = (text: string) => {
-    const lines = text.split('\n');
-    const start = lines.findIndex(l => /^(?:PROFESSIONAL )?SUMMARY$/.test(l.trim()));
-    if (start === -1) return null;
-    let end = lines.findIndex((l, i) => i > start && /^[A-Z\s&/]{3,}$/.test(l.trim()) && l.trim().length > 0);
-    if (end === -1) end = lines.length;
-    return lines.slice(start + 1, end).join('\n').trim();
-  };
-  
-  const node4Summary = getSummary(node4);
-  if (!node4Summary) return node5;
-  
-  const lines = node5.split('\n');
-  const start = lines.findIndex(l => /^(?:PROFESSIONAL )?SUMMARY$/.test(l.trim()));
-  if (start === -1) return node5;
-  
-  let end = lines.findIndex((l, i) => i > start && /^[A-Z\s&/]{3,}$/.test(l.trim()) && l.trim().length > 0);
-  if (end === -1) end = lines.length;
-  
-  const before = lines.slice(0, start + 1);
-  const after = lines.slice(end);
-  
-  return [...before, node4Summary, '', ...after].join('\n');
-}
-
-function stripDividers(text: string): string {
-  return text.replace(/^[\s-]*[-]{3,}[\s-]*$/gm, '').replace(/\n{3,}/g, '\n\n');
-}
-
-function sanitizeOutput(node4Output: string, node5Output: string, masterResume: string, detectedHeadings: string[], explicitExclusions?: string[]): string {
-  let result = node5Output;
-
-  // Fallback if formatting mutated the document too heavily (>15% reduction) BEFORE any programmatic drops
-  if (result.length < node4Output.length * 0.85) {
-    console.warn("Formatting dropped >15% content. Reverting.");
-    result = node4Output;
-  }
-
-  // 1. Strip preamble
-  result = stripPreamble(result);
-
-  // 1.5 Strip dividers
-  result = stripDividers(result);
-
-  // 2. Remove meta-commentary lines
-  result = removeMetaCommentary(result);
-
-  // 3. Fix job entry spacing
-  result = fixJobSpacing(result);
-
-  // 4. Fix [Not applicable] placement
-  result = fixNotApplicablePlacement(result);
-
-  // 5. Apply explicit programmatic exclusions again on final output as safety net
-  // We already applied to node 3, but this catches stragglers if formatting node added them back
-  if (explicitExclusions && explicitExclusions.length > 0) {
-    for (const exclusion of explicitExclusions) {
-      if (exclusion.length < 3) continue;
-      const escapedEx = exclusion.replace(/[.*+?^$\\{}()|[\\]\\\\]/g, '\\\\$&');
-      const regex = new RegExp(`^.*\\b${escapedEx}\\b.*$`, 'igm');
-      const match = result.match(regex);
-      if (match) {
-        for (const m of match) {
-          if (m.trim().startsWith('•') || m.trim().startsWith('-') || m.trim().startsWith('*')) {
-            result = result.replace(m, '');
-          }
-        }
-      }
-    }
-    result = result.replace(/\\n{3,}/g, '\\n\\n');
-  }
-
-  // 6. Verify all metrics from node4 are present
-  const missingMetrics = verifyMetricsPreserved(node4Output, result);
-  if (missingMetrics.length > 0) {
-    console.warn('Missing metrics detected:', missingMetrics);
-  }
-
-  // 7. Enforce single bullet character throughout
-  result = normalizeBullets(result);
-
-  // 8. Guard small sections (LANGUAGES, CERTIFICATIONS)
-  result = guardSmallSections(masterResume, detectedHeadings, result, explicitExclusions);
-
-  // 9. Deduplicate and restore summary lines from node 4
-  result = restoreSummary(node4Output, result);
-
-  return result;
-}
-
 // Node 5: Format correction
-const node5FormatResume = async (state: PipelineState): Promise<Partial<PipelineState>> => {
+const node5FormatResume = async (state: PipelineState, config?: RunnableConfig): Promise<Partial<PipelineState>> => {
   if (state.error) return state;
+  const { ollama, onProgress } = ctx(config);
+  onProgress({ step: 5, totalSteps: TOTAL_STEPS, label: 'Formatting and verifying' });
 
   const systemPrompt = `You are a resume formatting specialist. You receive a resume that has already been tailored for content. Your ONLY job is to make the formatting consistent and clean. You must NOT change any words, facts, skills, or content. You are only fixing visual structure.
 
@@ -629,15 +406,24 @@ FORMATTING RULES — apply all of them strictly:
       phrasing must come from the original resume verbatim.`;
   
   try {
-    const formatted = await callOllamaText(systemPrompt, 
+    const formatted = await completeText(ollama, systemPrompt,
       `Format this resume:\n\n${state.finalResume}`,
       0.0  // Temperature 0 — pure rule-following, zero creativity needed
     );
-    const cleanOutput = formatted.replace(/^```[a-z]*\n/i, '').replace(/\n```$/, '').trim();
-    const sanitizedFinalResume = sanitizeOutput(state.finalResume, cleanOutput, state.masterResume, state.detectedHeadings, state.parsedRequirements?.explicitExclusions);
-    return { ...state, finalResume: sanitizedFinalResume };
-  } catch (e) {
-    return { ...state, finalResume: stripPreamble(state.finalResume) }; // fallback to unformatted if formatting fails
+    const { text, missingMetrics } = sanitizeOutput(
+      state.finalResume,
+      stripCodeFences(formatted),
+      state.masterResume,
+      state.detectedHeadings,
+      state.parsedRequirements?.explicitExclusions,
+    );
+    const warnings = missingMetrics.length > 0
+      ? [`Some numbers from the tailored draft are missing in the final text: ${missingMetrics.slice(0, 8).join(', ')}`]
+      : [];
+    return { ...state, finalResume: text, warnings };
+  } catch {
+    // Formatting is cosmetic; if it fails, ship the tailored draft unformatted.
+    return { ...state, finalResume: stripPreamble(state.finalResume) };
   }
 };
 
@@ -646,38 +432,47 @@ const graph = new StateGraph<PipelineState>({
     masterResume: { value: (x, y) => y ?? x, default: () => '' },
     jobRequirements: { value: (x, y) => y ?? x, default: () => '' },
     detectedHeadings: { value: (x, y) => y ?? x, default: () => [] },
-    parsedRequirements: { value: (x, y) => y ?? x, default: () => ({} as any) },
+    parsedRequirements: { value: (x, y) => y ?? x, default: () => ({}) as ParsedRequirements },
     sectionOutputs: { value: (x, y) => y ?? x, default: () => ({}) },
     finalResume: { value: (x, y) => y ?? x, default: () => '' },
+    warnings: { value: (x, y) => y ?? x, default: () => [] },
     error: { value: (x, y) => y ?? x, default: () => null },
-  }
-});
+  },
+})
+  .addNode('extractHeadings', node1ExtractHeadings)
+  .addNode('parseRequirements', node2ParseRequirements)
+  .addNode('tailorSections', node3TailorSections)
+  .addNode('assembleOutput', node4AssembleOutput)
+  .addNode('formatResume', node5FormatResume)
+  .addEdge('__start__', 'extractHeadings')
+  .addEdge('extractHeadings', 'parseRequirements')
+  .addEdge('parseRequirements', 'tailorSections')
+  .addEdge('tailorSections', 'assembleOutput')
+  .addEdge('assembleOutput', 'formatResume')
+  .addEdge('formatResume', END);
 
-graph.addNode('extractHeadings', node1ExtractHeadings);
-graph.addNode('parseRequirements', node2ParseRequirements);
-graph.addNode('tailorSections', node3TailorSections);
-graph.addNode('assembleOutput', node4AssembleOutput);
-graph.addNode('formatResume', node5FormatResume);
+const compiled = graph.compile();
 
-// @ts-ignore
-graph.setEntryPoint('extractHeadings');
-// @ts-ignore
-graph.addEdge('extractHeadings', 'parseRequirements');
-// @ts-ignore
-graph.addEdge('parseRequirements', 'tailorSections');
-// @ts-ignore
-graph.addEdge('tailorSections', 'assembleOutput');
-// @ts-ignore
-graph.addEdge('assembleOutput', 'formatResume');
-// @ts-ignore
-graph.addEdge('formatResume', END);
+export interface PipelineResult {
+  finalResume: string;
+  detectedHeadings: string[];
+  warnings: string[];
+  error: string | null;
+}
 
-export const runResumePipeline = async (masterResume: string, jobRequirements: string) => {
-  const app = graph.compile();
-  const result = await app.invoke({ masterResume, jobRequirements });
+export const runResumePipeline = async (
+  masterResume: string,
+  jobRequirements: string,
+  options: Partial<RunContext> = {},
+): Promise<PipelineResult> => {
+  const result = (await compiled.invoke(
+    { masterResume, jobRequirements },
+    { configurable: { ollama: options.ollama ?? DEFAULT_OLLAMA_CONFIG, onProgress: options.onProgress } },
+  )) as unknown as PipelineState;
   return {
     finalResume: result.finalResume,
     detectedHeadings: result.detectedHeadings,
-    error: result.error
+    warnings: result.warnings ?? [],
+    error: result.error,
   };
 };

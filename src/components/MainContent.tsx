@@ -1,4 +1,4 @@
-import { ResumeSession } from '../types';
+import { PipelineProgress, ResumeSession } from '../types';
 import { InputPanel } from './InputPanel';
 import { OutputBox } from './OutputBox';
 
@@ -8,9 +8,11 @@ interface MainContentProps {
   onInputChange: (updates: Partial<ResumeSession>) => void;
   onGenerate: () => void;
   error?: string | null;
+  warnings?: string[];
+  progress?: PipelineProgress | null;
 }
 
-export const MainContent = ({ session, isGenerating, onInputChange, onGenerate, error }: MainContentProps) => {
+export const MainContent = ({ session, isGenerating, onInputChange, onGenerate, error, warnings, progress }: MainContentProps) => {
   return (
     <div className="flex-1 overflow-y-auto px-8 py-6 flex flex-col gap-8">
       {/* Section 1: Input Area */}
@@ -27,6 +29,7 @@ export const MainContent = ({ session, isGenerating, onInputChange, onGenerate, 
           onInputChange={onInputChange}
           onGenerate={onGenerate}
           error={error}
+          progress={progress}
         />
       </section>
 
@@ -42,6 +45,7 @@ export const MainContent = ({ session, isGenerating, onInputChange, onGenerate, 
           <OutputBox
             session={session}
             isGenerating={isGenerating}
+            warnings={warnings}
           />
         </section>
       )}

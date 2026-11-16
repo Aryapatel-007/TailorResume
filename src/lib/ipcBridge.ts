@@ -1,4 +1,4 @@
-import { ResumeSession } from '../types';
+import { GenerationResult, OllamaSettings, OllamaStatus, PipelineProgress, ResumeSession } from '../types';
 
 export const SessionService = {
   getAll: (): Promise<ResumeSession[]> => window.electronAPI.sessions.getAll(),
@@ -13,7 +13,15 @@ export const SessionService = {
   delete: (id: string): Promise<boolean> => window.electronAPI.sessions.delete(id),
 };
 
+export const SettingsService = {
+  get: (): Promise<OllamaSettings> => window.electronAPI.settings.get(),
+  set: (settings: Partial<OllamaSettings>): Promise<OllamaSettings> => window.electronAPI.settings.set(settings),
+};
+
 export const AIService = {
-  generate: (sessionId: string, masterResume: string, jobRequirements: string) =>
+  generate: (sessionId: string, masterResume: string, jobRequirements: string): Promise<GenerationResult> =>
     window.electronAPI.ai.generate(sessionId, masterResume, jobRequirements),
+  status: (): Promise<OllamaStatus> => window.electronAPI.ai.status(),
+  onProgress: (callback: (progress: PipelineProgress) => void): (() => void) =>
+    window.electronAPI.ai.onProgress(callback),
 };

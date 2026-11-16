@@ -1,19 +1,30 @@
 import { useState } from 'react';
-import { Copy, Loader2, Check } from 'lucide-react';
+import { Copy, Loader2, Check, Download, AlertTriangle } from 'lucide-react';
 import { ResumeSession } from '../types';
 
 interface OutputBoxProps {
   session: ResumeSession;
   isGenerating: boolean;
+  warnings?: string[];
 }
 
-export const OutputBox = ({ session, isGenerating }: OutputBoxProps) => {
+export const OutputBox = ({ session, isGenerating, warnings = [] }: OutputBoxProps) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(session.tailoredOutput);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDownload = () => {
+    const blob = new Blob([session.tailoredOutput], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${session.title.replace(/[^\w\- ]+/g, '').trim() || 'resume'}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -51,8 +62,21 @@ export const OutputBox = ({ session, isGenerating }: OutputBoxProps) => {
         />
       )}
 
+      {warnings.length > 0 && !isGenerating && (
+        <div className="mt-4 bg-yellow-50 border border-yellow-200 text-yellow-800 text-xs p-3 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <div className="flex flex-col gap-1">
+            {warnings.map((w) => <span key={w}>{w}. Review the output before sending it.</span>)}
+          </div>
+        </div>
+      )}
+
       {session.tailoredOutput && !isGenerating && (
-        <div className="flex justify-end mt-4">
+        <div className="flex justify-end gap-2 mt-4">
+          <button className="btn-secondary" onClick={handleDownload}>
+            <Download className="w-4 h-4" />
+            SAVE AS .TXT
+          </button>
           <button className="btn-secondary" onClick={handleCopy}>
             {copied ? (
               <>

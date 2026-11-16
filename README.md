@@ -1,87 +1,179 @@
-# Resume Tailor AI
+<div align="center">
 
-Resume Tailor is a powerful, locally-run AI desktop application designed to deterministically tailor your master resume to specific job requirements. It leverages a LangGraph pipeline running on local LLMs (via Ollama) to automatically filter, rephrase, and rebuild your resume without inventing facts or dropping critical metrics.
+# Resume Tailor
+
+**Paste your whole career once. Get a resume tailored to every job — on your own machine.**
+
+A local-first desktop app that takes an unfiltered *master resume* and a job description,
+and produces a clean, tailored resume that keeps only what that company cares about —
+without inventing a single skill, dropping a single metric, or sending your data anywhere.
+
+![Electron](https://img.shields.io/badge/Electron-42-47848F?logo=electron&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph.js-pipeline-1C3C3C)
+![Ollama](https://img.shields.io/badge/Ollama-local%20LLM-000000)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+</div>
+
+---
+
+## The problem
+
+You know Java **and** TypeScript. Company A only wants Java; Company B only wants
+TypeScript. You either keep one bloated resume that fits nobody, or you hand-edit a copy
+for every application and slowly lose track of which version said what.
+
+Resume Tailor keeps **one** master document with everything in it, and generates the
+right subset for each application in about a minute.
+
+## What makes it different
+
+Asking a language model to "tailor my resume" usually gets you a resume that is
+*shorter* — and also reworded, padded with skills you never listed, and missing the
+numbers that made it strong. Resume Tailor treats the model as an unreliable editor
+and wraps it in code that checks its work:
+
+| Guarantee | How it's enforced |
+| --- | --- |
+| **Your headings stay your headings** | Sections are detected first, then each one is tailored independently and reassembled in the original order. |
+| **No invented skills** | The prompt forbids it, and every section is edited in isolation so the model never sees content it could borrow from elsewhere. |
+| **Metrics are sacred** | Numbers like `40%`, `50K+`, `12 REST APIs` are compared before and after formatting. If any vanish you get a visible warning. |
+| **Excluded tech really disappears** | Technologies the job explicitly doesn't want are removed from bullets *in code* after the model runs, so a model that "forgets" can't leak them back. Handles `C++`, `C#`, `.NET` correctly. |
+| **The summary is never reworded** | If the formatter paraphrases your summary, the original wording is restored. |
+| **Short lists don't get lost** | Certifications and languages the formatter drops are re-injected. |
+| **Formatting can't eat content** | If the formatting pass removes more than 15% of the text, its output is discarded in favour of the tailored draft. |
+| **100% local** | Runs against Ollama on `localhost`. No accounts, no API keys, no telemetry. |
+
+## How it works
+
+The tailoring is a five-node [LangGraph.js](https://langchain-ai.github.io/langgraphjs/)
+pipeline running in Electron's main process:
+
+```mermaid
+flowchart LR
+    A[Master resume] --> N1
+    B[Job description] --> N2
+    N1["1 · Detect headings<br/><sub>JSON mode</sub>"] --> N2["2 · Parse requirements<br/><sub>required / preferred / excluded</sub>"]
+    N2 --> N3["3 · Tailor each section<br/><sub>one call per heading</sub>"]
+    N3 --> N4["4 · Assemble"]
+    N4 --> N5["5 · Format"]
+    N5 --> G{{"Code guards<br/><sub>metrics · exclusions · summary · lists</sub>"}}
+    G --> O[Tailored resume]
+```
+
+1. **Detect headings** — the model lists the section headings exactly as written. Any
+   heading that doesn't literally occur in your resume is discarded.
+2. **Parse requirements** — the job post is reduced to required skills, preferred skills,
+   explicit exclusions, required experience, the role and the industry.
+3. **Tailor each section** — every section is sliced out of the master resume *in code* and
+   edited on its own with the parsed requirements as context. Excluded technologies are
+   then stripped from bullets deterministically.
+4. **Assemble** — sections are joined in the original order.
+5. **Format** — a temperature-0 pass normalises bullets, spacing and job/project lines.
+   Then the deterministic guards in [`electron/postprocess.ts`](electron/postprocess.ts)
+   repair anything the formatter broke.
+
+The UI shows live progress for every step, including which section is being tailored.
 
 ## Features
 
-- **Local & Private:** Runs entirely on your local machine using Ollama. No data is sent to the cloud.
-- **Smart Filtering:** Aggressively removes irrelevant skills, experiences, and projects based on the target job description.
-- **Deterministic Formatting:** Strictly preserves numbers, metrics, and bullet point structure. Prevents LLM hallucinations using rigid code-level watchdogs.
-- **Role Pivoting:** Effortlessly pivot a backend-heavy resume to a frontend role (or vice versa) by surgically excluding mismatched technologies.
-- **Clean UI:** Built with Electron, React, and Tailwind CSS for a seamless desktop experience.
+- **Sessions** — one per application (e.g. *"Google – SWE L4"*), saved locally and restored on launch.
+- **Autosave** — inputs are saved as you type.
+- **Live progress** — step-by-step status while the pipeline runs.
+- **Copy or save** — copy to clipboard or save as `.txt`.
+- **Settings** — point it at any Ollama URL and any installed model, with a built-in connection test.
+- **Hardened Electron** — context isolation, sandboxed preload, no Node in the renderer,
+  navigation and pop-ups locked down.
 
-## Ollama Setup & Model Guide
+## Getting started
 
-This application relies entirely on **Ollama** and the **Llama 3.1** model to perform its intelligent resume processing locally. You must install Ollama and download the model before running the app.
+### 1. Install Ollama and a model
 
-### 1. Install Ollama
-Download and install the Ollama application for your operating system:
-- **Windows / macOS / Linux**: [Download Ollama here](https://ollama.com/download)
+Download Ollama from [ollama.com/download](https://ollama.com/download), then:
 
-### 2. Download the Model
-Once Ollama is installed, open your terminal (Command Prompt, PowerShell, or Terminal) and run the following command to download the required `llama3.1` model (approx. 4.7 GB):
 ```bash
 ollama pull llama3.1
 ```
-*Note: Depending on your internet speed, this download may take a few minutes. The app strictly requires this specific model version to function correctly.*
 
-### 3. Start the Local Server
-For the app to communicate with the AI, the Ollama background server must be running. 
-- **Windows/macOS**: Ollama usually runs silently in your system tray/menu bar once you open the application.
-- **Linux**: You may need to run `ollama serve` in a dedicated terminal window.
+On Windows and macOS Ollama runs in the tray after installation. On Linux run
+`ollama serve`. Check it's up by opening <http://localhost:11434> — you should see
+*"Ollama is running"*.
 
-To verify that it's running, open your browser and navigate to `http://localhost:11434`. You should see the message: `Ollama is running`.
+> Any instruction-following model works and can be picked in **Settings**. `llama3.1` (8B)
+> is the tested default and runs comfortably on a GPU with 8 GB of VRAM.
 
-## Prerequisites summary
-- Node.js (v16 or higher)
-- Ollama installed and running
-- `llama3.1` model downloaded
+### 2. Run the app
 
-## Installation
+Requires Node.js 20+.
 
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/Aryapatel-007/TailorResume.git
-   cd TailorResume
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-## Running Locally for Development
-
-To start the application in development mode:
 ```bash
+git clone https://github.com/Aryapatel-007/TailorResume.git
+cd TailorResume
+npm install
 npm run dev
 ```
 
-## Building for Production
+### 3. Use it
 
-To create a standalone executable for your operating system:
+1. Click **New** and name the session after the job you're applying to.
+2. Paste your **master resume** — everything, unfiltered.
+3. Paste the **job description**.
+4. Click **Generate Resume** and watch the pipeline work.
+5. Copy the result or save it as a text file.
+
+## Building an installer
+
 ```bash
 npm run dist
 ```
-The packaged executable will be generated inside the `release` folder (e.g., `release/Resume Tailor Setup 1.0.0.exe` on Windows).
 
-## How to Use
+Produces an NSIS installer for Windows in `release/` (DMG on macOS, AppImage on Linux).
 
-1. Open the **Resume Tailor** application.
-2. Paste your massive, unstructured **Master Resume** into the left panel.
-3. Paste the **Job Requirements** (or the target job description) into the right panel.
-4. Click **Run Pipeline**.
-5. Wait ~30-60 seconds for the local LLM to analyze, prune, format, and assemble the tailored resume.
-6. The perfectly customized resume will appear on your screen, ready to be copied into your editor or exported.
+## Scripts
 
-## Architecture
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Vite dev server + Electron with hot reload |
+| `npm start` | Production build, then launch it |
+| `npm run build` | Build renderer (`dist/`) and main process (`electron/dist/`) |
+| `npm run dist` | Build and package an installer |
+| `npm test` | Unit tests for the deterministic post-processing guards |
 
-The AI pipeline is powered by `LangGraph` and executes in 5 specific nodes:
-1. **Extract Headings:** Identifies section boundaries perfectly.
-2. **Parse Requirements:** Parses the job description and builds an Explicit Exclusions blacklist.
-3. **Tailor Sections:** Prunes irrelevant bullet points and projects while honoring the exclusions list.
-4. **Assemble Output:** Stitches the surviving sections back together.
-5. **Format Resume:** Enforces formatting consistency (bullet types, spacing) without mutating content.
-6. **Code-Level Watchdogs:** A post-processing script (`sanitizeOutput`) rigorously guarantees that no metrics were dropped, small sections (like Languages) weren't accidentally hallucinated away, and no random LLM metadata (e.g. "Note: I removed X") bled into the final document.
+## Configuration
+
+Settings are stored per user and edited from the gear icon. Defaults can also be set with
+environment variables:
+
+| Variable | Default |
+| --- | --- |
+| `OLLAMA_HOST` | `http://localhost:11434` |
+| `RESUME_TAILOR_MODEL` | `llama3.1` |
+
+## Project structure
+
+```
+electron/
+  main.ts          window, IPC handlers, session + settings storage
+  preload.ts       the only bridge between renderer and main (contextBridge)
+  llmChain.ts      the five-node LangGraph pipeline and its prompts
+  postprocess.ts   deterministic guards (pure, unit-tested)
+  ollama.ts        Ollama client, connection + model checks
+src/
+  App.tsx          state, generation flow
+  components/      Sidebar, TopBar, InputPanel, OutputBox, modals
+  lib/ipcBridge.ts typed wrappers over window.electronAPI
+tests/             node:test suite for postprocess.ts
+```
+
+## Tips for best results
+
+- Use clear section headings on their own line (`EXPERIENCE`, `PROJECTS`, `SKILLS`, …).
+- Put project technologies in the title line: `Inventory System (Java, Spring Boot)`.
+- Paste the *whole* job description — "nice to have" and "not required" sections matter.
+- Always read the result before sending it. The guards make mistakes rare, not impossible.
 
 ## License
-MIT License
+
+MIT © Arya Patel

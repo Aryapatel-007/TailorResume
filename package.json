@@ -1,19 +1,26 @@
 {
-  "name": "resumetailor",
+  "name": "resume-tailor",
+  "productName": "Resume Tailor",
   "version": "1.0.0",
-  "description": "Resume Tailor AI Desktop App",
+  "description": "Local-first desktop app that tailors a master resume to a job description using a LangGraph pipeline on Ollama.",
+  "author": "Arya Patel",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aryapatel-007/TailorResume.git"
+  },
   "main": "electron/dist/main.js",
   "scripts": {
-    "dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "dev": "tsc -p tsconfig.electron.json && concurrently -k \"vite\" \"wait-on tcp:5173 && electron . --dev\"",
     "build": "vite build && node -e \"const fs=require('fs'); fs.writeFileSync('dist/index.html', fs.readFileSync('dist/index.html', 'utf8').replace(/ crossorigin/g, ''))\" && tsc -p tsconfig.electron.json",
+    "start": "npm run build && electron .",
+    "test": "tsc -p tsconfig.electron.json && node --test \"tests/*.test.js\"",
     "dist": "npm run build && electron-builder -c electron-builder.config.js"
   },
   "dependencies": {
-    "@langchain/community": "^1.1.29",
     "@langchain/core": "^1.2.1",
     "@langchain/langgraph": "^1.4.5",
     "electron-store": "^11.0.2",
-    "langchain": "^1.5.1",
     "lucide-react": "^1.21.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"

@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { ResumeSession } from '../types';
+import { PipelineProgress, ResumeSession } from '../types';
 import { Sparkles, Loader2, AlertCircle } from 'lucide-react';
 
 // A simple debounce implementation
@@ -21,9 +21,10 @@ interface InputPanelProps {
   onInputChange: (updates: Partial<ResumeSession>) => void;
   onGenerate: () => void;
   error?: string | null;
+  progress?: PipelineProgress | null;
 }
 
-export const InputPanel = ({ session, isGenerating, onInputChange, onGenerate, error }: InputPanelProps) => {
+export const InputPanel = ({ session, isGenerating, onInputChange, onGenerate, error, progress }: InputPanelProps) => {
   const [masterResume, setMasterResume] = useState(session.masterResume);
   const [jobRequirements, setJobRequirements] = useState(session.jobRequirements);
 
@@ -88,7 +89,7 @@ export const InputPanel = ({ session, isGenerating, onInputChange, onGenerate, e
           {isGenerating ? (
             <>
               <Loader2 className="animate-spin w-4 h-4 mr-2" />
-              TAILORING RESUME...
+              {progress ? `STEP ${progress.step}/${progress.totalSteps}` : 'TAILORING RESUME...'}
             </>
           ) : (
             <>
@@ -97,10 +98,24 @@ export const InputPanel = ({ session, isGenerating, onInputChange, onGenerate, e
             </>
           )}
         </button>
+        {isGenerating && progress && (
+          <div className="mt-4 w-64 flex flex-col gap-2">
+            <div className="h-1 bg-gray-200">
+              <div
+                className="h-1 bg-black transition-all duration-500"
+                style={{ width: `${(progress.step / progress.totalSteps) * 100}%` }}
+              />
+            </div>
+            <p className="text-xs text-gray-500 text-center">
+              {progress.label}
+              {progress.detail ? ` — ${progress.detail}` : ''}
+            </p>
+          </div>
+        )}
         {error && (
           <div className="mt-4 bg-red-50 border border-red-200 text-red-700 text-xs p-3 flex items-center gap-2 max-w-lg text-left">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error.includes('fetch') || error.includes('Ollama') ? "Ollama is not running. Please start Ollama with 'ollama run llama3.1' and try again." : `Generation failed: ${error}`}</span>
+            <span>{error.includes('Ollama') || error.includes('ollama') ? error : `Generation failed: ${error}`}</span>
           </div>
         )}
       </div>

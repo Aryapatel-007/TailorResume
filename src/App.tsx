@@ -4,7 +4,8 @@ import { TopBar } from './components/TopBar';
 import { EmptyState } from './components/EmptyState';
 import { MainContent } from './components/MainContent';
 import { NewSessionModal } from './components/NewSessionModal';
-import { ResumeSession } from './types';
+import { SettingsModal } from './components/SettingsModal';
+import { PipelineProgress, ResumeSession } from './types';
 import { SessionService, AIService } from './lib/ipcBridge';
 
 export const App = () => {
@@ -14,9 +15,13 @@ export const App = () => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [progress, setProgress] = useState<PipelineProgress | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   useEffect(() => {
     loadSessions();
+    return AIService.onProgress(setProgress);
   }, []);
 
   const loadSessions = async () => {
@@ -31,6 +36,7 @@ export const App = () => {
     }
     setActiveSessionId(id);
     setGenerationError(null);
+    setWarnings([]);
   };
 
   const handleNewSession = async (title: string) => {
@@ -73,14 +79,18 @@ export const App = () => {
 
     setIsGenerating(true);
     setGenerationError(null);
+    setWarnings([]);
+    setProgress(null);
 
     const result = await AIService.generate(session.id, session.masterResume, session.jobRequirements);
-    
+
     setIsGenerating(false);
+    setProgress(null);
 
     if (result.error) {
       setGenerationError(result.error);
     } else {
+      setWarnings(result.warnings ?? []);
       const updated = await SessionService.saveOutput(activeSessionId, result.finalResume, result.detectedHeadings);
       if (updated) {
         setSessions(prev => prev.map(s => s.id === activeSessionId ? updated : s));
@@ -106,6 +116,7 @@ export const App = () => {
         <TopBar
           isSidebarOpen={isSidebarOpen}
           onToggleSidebar={() => setIsSidebarOpen(prev => !prev)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
           sessionTitle={activeSession?.title ?? null}
         />
 
@@ -118,9 +129,13 @@ export const App = () => {
             onInputChange={handleInputChange}
             onGenerate={handleGenerate}
             error={generationError}
+            warnings={warnings}
+            progress={progress}
           />
         )}
       </div>
+
+      {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
 
       {isNewModalOpen && (
         <NewSessionModal
